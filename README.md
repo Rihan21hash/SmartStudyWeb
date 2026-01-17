@@ -23,7 +23,7 @@ A complete end-to-end web application for AI-powered study assistance, built wit
 
 ```
 src/
-├── main.jsx
+├── main.jsxe
 ├── App.jsx
 ├── firebase.js
 ├── context/

@@ -1,15 +1,17 @@
-import { Link, useSearchParams, useNavigate } from 'react-router-dom';
+import { Link, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
+
 export default function Navbar() {
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleLogout = async () => {
     try {
       await logout();
-      navigate('/login');
+      navigate('/');
     } catch (error) {
       console.error('Logout error:', error);
     }
@@ -20,33 +22,56 @@ export default function Navbar() {
   return (
     <nav className="navbar">
       <div className="navbar-content">
-        <Link to="/dashboard" className="logo">
-          <div className="logo-icon">AI</div>
+        <Link to="/" className="logo">
+          {/* <div className="logo-icon">AI</div> */}
           <span>SmartStudy AI</span>
         </Link>
         <div className="nav-links">
           <Link
-            to="/dashboard"
-            className={!currentTab ? 'active' : ''}
+            to="/"
+            className={location.pathname === '/' ? 'active' : ''}
           >
-            Study Hub
+            Home
           </Link>
-          <Link
-            to="/dashboard?tab=tasks"
-            className={currentTab === 'tasks' ? 'active' : ''}
-          >
-            Tasks
-          </Link>
-          <Link
-            to="/dashboard?tab=progress"
-            className={currentTab === 'progress' ? 'active' : ''}
-          >
-            Progress
-          </Link>
+          {user && (
+            <>
+              <Link
+                to="/dashboard"
+                className={location.pathname === '/dashboard' && !currentTab ? 'active' : ''}
+              >
+                Dashboard
+              </Link>
+              <Link
+                to="/tasks"
+                className={currentTab === 'tasks' ? 'active' : ''}
+              >
+                Tasks
+              </Link>
+              <Link
+                to="/progress"
+                className={currentTab === 'progress' ? 'active' : ''}
+              >
+                Progress
+              </Link>
+            </>
+          )}
         </div>
-        <button onClick={handleLogout} className="btn btn-logout">
-          Logout
-        </button>
+        <div className="nav-auth">
+          {user ? (
+            <button onClick={handleLogout} className="btn btn-logout">
+              Logout
+            </button>
+          ) : (
+            <>
+              <Link to="/login" className="btn btn-login">
+                Login
+              </Link>
+              <Link to="/register" className="btn btn-register">
+                Register
+              </Link>
+            </>
+          )}
+        </div>
       </div>
     </nav>
   );
