@@ -1093,6 +1093,41 @@ body {
   transform: none;
 }
 
+.chat-cancel-btn {
+  padding: 12px 24px;
+  white-space: nowrap;
+  background: var(--accent-red);
+  color: white;
+  border: none;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.chat-cancel-btn:hover {
+  background: #D32F2F;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+  transform: translateY(-1px);
+}
+
+.streaming-cursor {
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--primary-blue);
+  animation: blink 1s infinite;
+  font-weight: bold;
+}
+
+@keyframes blink {
+  0%, 50% {
+    opacity: 1;
+  }
+  51%, 100% {
+    opacity: 0;
+  }
+}
+
 .loading-indicator {
   color: var(--text-secondary);
   font-style: italic;

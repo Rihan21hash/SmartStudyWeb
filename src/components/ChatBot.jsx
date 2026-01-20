@@ -1,37 +1,43 @@
-import { useState, useRef, useEffect } from "react";
-import { askAI } from "../api/ai";
+import { useEffect, useRef, useState } from "react";
+import { askAIStream } from "../api/ai";
 import ReactMarkdown from "react-markdown";
 
 export default function ChatBot() {
   const [messages, setMessages] = useState([
     {
       id: 1,
-      type: "bot",
+      role: "assistant",
       text: "Hello! I am Smarty. Ask me anything about studying or programming.",
     },
   ]);
 
   const [inputValue, setInputValue] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [streaming, setStreaming] = useState(false);
   const messagesEndRef = useRef(null);
+  const abortControllerRef = useRef(null);
 
+  // Auto-scroll to bottom when messages update
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+  }, [messages, streaming]);
 
   const handleSend = async (e) => {
     e.preventDefault();
-    if (!inputValue.trim() || loading) return;
+    const trimmed = inputValue.trim();
+    if (!trimmed || streaming) return;
 
-    const userText = inputValue.trim();
+    const userMessageId = Date.now();
+    const assistantMessageId = userMessageId + 1;
 
+    // Add user + empty assistant message immediately
     setMessages((prev) => [
       ...prev,
-      { id: Date.now(), type: "user", text: userText },
+      { id: userMessageId, role: "user", text: trimmed },
+      { id: assistantMessageId, role: "assistant", text: "" },
     ]);
 
     setInputValue("");
-    setLoading(true);
+    setStreaming(true);
 
     const prompt = `You are SmartStudy AI, an all-in-one student assistant.
 
@@ -52,30 +58,89 @@ Tone:
 - Friendly, simple, and focused on learning, not lecturing.
 
 User Question:
-${userText}
+${trimmed}
 `;
 
+    // AbortController for cancel support
+    abortControllerRef.current = new AbortController();
+
     try {
-      let reply = await askAI(prompt);
+      let fullResponse = "";
 
-      // remove echoed instructions if model sends them back
-      reply = reply.replace(/You are[\s\S]*?User Question:/i, "").trim();
-
-      setMessages((prev) => [
-        ...prev,
-        { id: Date.now() + 1, type: "bot", text: reply },
-      ]);
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: Date.now() + 1,
-          type: "error",
-          text: "AI Error: failed to get response",
+      await askAIStream(
+        prompt,
+        (token) => {
+          // Append token to the last assistant message
+          fullResponse += token;
+          setMessages((prev) => {
+            if (!prev.length) return prev;
+            const lastIndex = prev.length - 1;
+            const last = prev[lastIndex];
+            if (last.role !== "assistant") return prev;
+            const updated = [...prev];
+            updated[lastIndex] = { ...last, text: fullResponse };
+            return updated;
+          });
         },
-      ]);
+        (error) => {
+          console.error("Streaming error:", error);
+          setMessages((prev) => {
+            if (!prev.length) return prev;
+            const lastIndex = prev.length - 1;
+            const last = prev[lastIndex];
+            if (last.role !== "assistant") return prev;
+            const updated = [...prev];
+            updated[lastIndex] = {
+              ...last,
+              role: "assistant",
+              text: `AI Error: ${error.message || "Failed to get response"}`,
+            };
+            return updated;
+          });
+        },
+        abortControllerRef.current
+      );
+
+      // Final cleanup: strip any echoed instructions
+      setMessages((prev) => {
+        if (!prev.length) return prev;
+        const lastIndex = prev.length - 1;
+        const last = prev[lastIndex];
+        if (last.role !== "assistant") return prev;
+        const cleaned = fullResponse
+          .replace(/You are[\s\S]*?User Question:/i, "")
+          .trim();
+        const updated = [...prev];
+        updated[lastIndex] = { ...last, text: cleaned };
+        return updated;
+      });
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        console.error("Error:", err);
+        setMessages((prev) => {
+          if (!prev.length) return prev;
+          const lastIndex = prev.length - 1;
+          const last = prev[lastIndex];
+          if (last.role !== "assistant") return prev;
+          const updated = [...prev];
+          updated[lastIndex] = {
+            ...last,
+            role: "assistant",
+            text: "AI Error: Failed to get response",
+          };
+          return updated;
+        });
+      }
     } finally {
-      setLoading(false);
+      setStreaming(false);
+      abortControllerRef.current = null;
+    }
+  };
+
+  const handleCancel = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setStreaming(false);
     }
   };
 
@@ -88,24 +153,27 @@ ${userText}
           <div
             key={m.id}
             className={`chat-message ${
-              m.type === "user"
+              m.role === "user"
                 ? "user-message"
-                : m.type === "error"
-                ? "error-message"
-                : "bot-message"
+                : m.role === "assistant"
+                ? "bot-message"
+                : "error-message"
             }`}
           >
             <div className="message-content">
-              {m.type === "bot" ? <ReactMarkdown>{m.text}</ReactMarkdown> : m.text}
+              {m.role === "assistant" ? (
+                <>
+                  <ReactMarkdown>{m.text}</ReactMarkdown>
+                  {streaming && m === messages[messages.length - 1] && (
+                    <span className="streaming-cursor">▋</span>
+                  )}
+                </>
+              ) : (
+                m.text
+              )}
             </div>
           </div>
         ))}
-
-        {loading && (
-          <div className="chat-message bot-message">
-            <div className="message-content">Smarty is thinking...</div>
-          </div>
-        )}
 
         <div ref={messagesEndRef} />
       </div>
@@ -117,11 +185,21 @@ ${userText}
           onChange={(e) => setInputValue(e.target.value)}
           placeholder="Ask me..."
           className="chat-input"
-          disabled={loading}
+          disabled={streaming}
         />
-        <button type="submit" disabled={loading} className="chat-send-btn">
-          {loading ? "Sending..." : "Send"}
-        </button>
+        {streaming ? (
+          <button
+            type="button"
+            onClick={handleCancel}
+            className="chat-cancel-btn"
+          >
+            Cancel
+          </button>
+        ) : (
+          <button type="submit" disabled={streaming} className="chat-send-btn">
+            Send
+          </button>
+        )}
       </form>
     </div>
   );
