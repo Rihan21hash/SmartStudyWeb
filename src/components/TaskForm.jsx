@@ -19,21 +19,35 @@ export default function TaskForm() {
     }
 
     setLoading(true);
+    const taskObj = {
+      uid: user.uid,
+      title: title.trim(),
+      difficulty,
+      dueDate,
+      completed: false,
+      createdAt: new Date().toISOString()
+    };
+
     try {
-      await addDoc(collection(db, 'tasks'), {
-        uid: user.uid,
-        title: title.trim(),
-        difficulty,
-        dueDate,
-        completed: false,
-        createdAt: new Date().toISOString()
-      });
+      await addDoc(collection(db, 'tasks'), taskObj);
       setTitle('');
       setDifficulty('Easy');
       setDueDate('');
     } catch (error) {
-      console.error('Error adding task:', error);
-      alert('Failed to add task');
+      console.warn('Firestore task write failed, saving locally:', error);
+      try {
+        const localKey = `smartstudy_tasks_${user.uid}`;
+        const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
+        const newTask = { id: 'local_' + Date.now(), ...taskObj };
+        localStorage.setItem(localKey, JSON.stringify([newTask, ...existing]));
+        window.dispatchEvent(new Event('smartstudy_tasks_updated'));
+        setTitle('');
+        setDifficulty('Easy');
+        setDueDate('');
+      } catch (localErr) {
+        console.error('Error saving task locally:', localErr);
+        alert('Failed to add task.');
+      }
     } finally {
       setLoading(false);
     }

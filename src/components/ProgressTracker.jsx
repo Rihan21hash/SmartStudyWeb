@@ -12,19 +12,56 @@ export default function ProgressTracker() {
   const { user } = useAuth();
   const [tasks, setTasks] = useState([]);
 
+  const loadLocalTasks = () => {
+    if (!user) return [];
+    try {
+      const localKey = `smartstudy_tasks_${user.uid}`;
+      return JSON.parse(localStorage.getItem(localKey) || '[]');
+    } catch (e) {
+      return [];
+    }
+  };
+
   useEffect(() => {
     if (!user) return;
 
-    const q = query(collection(db, 'tasks'), where('uid', '==', user.uid));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const tasksData = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      setTasks(tasksData);
-    });
+    const handleLocalUpdate = () => {
+      const localTasks = loadLocalTasks();
+      setTasks(localTasks);
+    };
 
-    return unsubscribe;
+    window.addEventListener('smartstudy_tasks_updated', handleLocalUpdate);
+
+    let unsubscribe = () => {};
+
+    try {
+      const q = query(collection(db, 'tasks'), where('uid', '==', user.uid));
+      unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          const remoteTasks = snapshot.docs.map((doc) => ({
+            id: doc.id,
+            ...doc.data()
+          }));
+          const localTasks = loadLocalTasks();
+          const remoteIds = new Set(remoteTasks.map((t) => t.id));
+          const filteredLocal = localTasks.filter((t) => !remoteIds.has(t.id));
+          setTasks([...remoteTasks, ...filteredLocal]);
+        },
+        (error) => {
+          console.warn('Firestore ProgressTracker snapshot error:', error);
+          handleLocalUpdate();
+        }
+      );
+    } catch (err) {
+      console.warn('Firestore ProgressTracker query error:', err);
+      handleLocalUpdate();
+    }
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('smartstudy_tasks_updated', handleLocalUpdate);
+    };
   }, [user]);
 
   const completedTasks = tasks.filter((task) => task.completed);
@@ -85,7 +122,7 @@ export default function ProgressTracker() {
               cy="60"
               r="45"
               fill="none"
-              stroke="rgba(255, 255, 255, 0.1)"
+              stroke="rgba(0, 0, 0, 0.06)"
               strokeWidth="8"
             />
             <circle
@@ -93,7 +130,7 @@ export default function ProgressTracker() {
               cy="60"
               r="45"
               fill="none"
-              stroke="#4ade80"
+              stroke="#81C995"
               strokeWidth="8"
               strokeDasharray={circumference}
               strokeDashoffset={offset}

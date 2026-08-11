@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { askAIStream } from "../api/ai";
+import { askAI, askAIStream } from "../api/ai";
 import ReactMarkdown from "react-markdown";
 
 export default function ChatBot() {
@@ -39,27 +39,9 @@ export default function ChatBot() {
     setInputValue("");
     setStreaming(true);
 
-    const prompt = `You are SmartStudy AI, an all-in-one student assistant.
+    const prompt = `You are SmartStudy AI assistant. Be concise, clear, and helpful.
 
-Behavior:
-- Explain concepts clearly and practically.
-- Help with science, programming, planning, and general doubts.
-- Give step-by-step explanations when useful.
-- Provide examples or code when asked.
-- Suggest better approaches if the user is confused.
-
-Style:
-- Use paragraphs or bullet points when helpful.
-- Do not force bullet points.
-- Do not restrict answer length.
-- Avoid repeating the question.
-
-Tone:
-- Friendly, simple, and focused on learning, not lecturing.
-
-User Question:
-${trimmed}
-`;
+Question: ${trimmed}`;
 
     // AbortController for cancel support
     abortControllerRef.current = new AbortController();
@@ -115,8 +97,28 @@ ${trimmed}
         return updated;
       });
     } catch (err) {
-      if (err.name !== "AbortError") {
-        console.error("Error:", err);
+      if (err.name === "AbortError") {
+        return;
+      }
+
+      console.error("Streaming error, falling back to direct AI call:", err);
+
+      try {
+        const fallbackResponse = await askAI(prompt);
+        setMessages((prev) => {
+          if (!prev.length) return prev;
+          const lastIndex = prev.length - 1;
+          const last = prev[lastIndex];
+          if (last.role !== "assistant") return prev;
+          const updated = [...prev];
+          updated[lastIndex] = {
+            ...last,
+            text: fallbackResponse,
+          };
+          return updated;
+        });
+      } catch (fallbackErr) {
+        console.error("Fallback AI error:", fallbackErr);
         setMessages((prev) => {
           if (!prev.length) return prev;
           const lastIndex = prev.length - 1;
@@ -126,7 +128,7 @@ ${trimmed}
           updated[lastIndex] = {
             ...last,
             role: "assistant",
-            text: "AI Error: Failed to get response",
+            text: "AI Error: Local AI server not reachable. Please start the backend and AI model, then try again.",
           };
           return updated;
         });

@@ -18,32 +18,76 @@ export default function NotesList() {
   const [noteSummaries, setNoteSummaries] = useState({});
   const [loadingSummaries, setLoadingSummaries] = useState({});
 
+  const loadLocalNotes = () => {
+    if (!user) return [];
+    try {
+      const localKey = `smartstudy_notes_${user.uid}`;
+      return JSON.parse(localStorage.getItem(localKey) || '[]');
+    } catch (e) {
+      return [];
+    }
+  };
+
   useEffect(() => {
     if (!user) return;
 
-    const q = query(collection(db, 'notes'), where('uid', '==', user.uid));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const notesData = snapshot.docs.map((docSnapshot) => ({
-        id: docSnapshot.id,
-        ...docSnapshot.data()
-      }));
-      // Sort by createdAt descending (newest first)
-      notesData.sort((a, b) => {
-        const dateA = new Date(a.createdAt);
-        const dateB = new Date(b.createdAt);
-        return dateB - dateA;
-      });
-      setNotes(notesData);
-    });
+    const localKey = `smartstudy_notes_${user.uid}`;
 
-    return unsubscribe;
+    const handleLocalUpdate = () => {
+      const localNotes = loadLocalNotes();
+      setNotes(localNotes);
+    };
+
+    window.addEventListener('smartstudy_notes_updated', handleLocalUpdate);
+
+    let unsubscribe = () => {};
+
+    try {
+      const q = query(collection(db, 'notes'), where('uid', '==', user.uid));
+      unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          const remoteNotes = snapshot.docs.map((docSnapshot) => ({
+            id: docSnapshot.id,
+            ...docSnapshot.data()
+          }));
+          const localNotes = loadLocalNotes();
+          // Merge local and remote notes (avoiding duplicates by id)
+          const remoteIds = new Set(remoteNotes.map((n) => n.id));
+          const filteredLocal = localNotes.filter((n) => !remoteIds.has(n.id));
+          const merged = [...remoteNotes, ...filteredLocal];
+          merged.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+          setNotes(merged);
+        },
+        (error) => {
+          console.warn('Firestore snapshot error (using local storage fallback):', error);
+          handleLocalUpdate();
+        }
+      );
+    } catch (err) {
+      console.warn('Firestore query error (using local storage fallback):', err);
+      handleLocalUpdate();
+    }
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('smartstudy_notes_updated', handleLocalUpdate);
+    };
   }, [user]);
 
   const handleDelete = async (noteId) => {
     if (window.confirm('Are you sure you want to delete this note?')) {
       try {
-        await deleteDoc(doc(db, 'notes', noteId));
-        // Clean up summary if exists
+        if (noteId.startsWith('local_')) {
+          const localKey = `smartstudy_notes_${user.uid}`;
+          const current = loadLocalNotes();
+          const updated = current.filter((n) => n.id !== noteId);
+          localStorage.setItem(localKey, JSON.stringify(updated));
+          window.dispatchEvent(new Event('smartstudy_notes_updated'));
+        } else {
+          await deleteDoc(doc(db, 'notes', noteId));
+        }
+
         if (noteSummaries[noteId]) {
           setNoteSummaries((prev) => {
             const updated = { ...prev };
@@ -53,7 +97,12 @@ export default function NotesList() {
         }
       } catch (error) {
         console.error('Error deleting note:', error);
-        alert('Failed to delete note');
+        // Fallback local deletion
+        const localKey = `smartstudy_notes_${user.uid}`;
+        const current = loadLocalNotes();
+        const updated = current.filter((n) => n.id !== noteId);
+        localStorage.setItem(localKey, JSON.stringify(updated));
+        window.dispatchEvent(new Event('smartstudy_notes_updated'));
       }
     }
   };

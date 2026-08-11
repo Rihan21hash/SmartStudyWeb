@@ -19,37 +19,100 @@ export default function TaskList() {
   const [editDifficulty, setEditDifficulty] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
 
+  const loadLocalTasks = () => {
+    if (!user) return [];
+    try {
+      const localKey = `smartstudy_tasks_${user.uid}`;
+      return JSON.parse(localStorage.getItem(localKey) || '[]');
+    } catch (e) {
+      return [];
+    }
+  };
+
+  const updateLocalTask = (taskId, updateFn) => {
+    const localKey = `smartstudy_tasks_${user.uid}`;
+    const current = loadLocalTasks();
+    const updated = current.map((t) => (t.id === taskId ? updateFn(t) : t));
+    localStorage.setItem(localKey, JSON.stringify(updated));
+    window.dispatchEvent(new Event('smartstudy_tasks_updated'));
+  };
+
+  const deleteLocalTask = (taskId) => {
+    const localKey = `smartstudy_tasks_${user.uid}`;
+    const current = loadLocalTasks();
+    const updated = current.filter((t) => t.id !== taskId);
+    localStorage.setItem(localKey, JSON.stringify(updated));
+    window.dispatchEvent(new Event('smartstudy_tasks_updated'));
+  };
+
   useEffect(() => {
     if (!user) return;
 
-    const q = query(collection(db, 'tasks'), where('uid', '==', user.uid));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const tasksData = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      setTasks(tasksData);
-    });
+    const handleLocalUpdate = () => {
+      const localTasks = loadLocalTasks();
+      setTasks(localTasks);
+    };
 
-    return unsubscribe;
+    window.addEventListener('smartstudy_tasks_updated', handleLocalUpdate);
+
+    let unsubscribe = () => {};
+
+    try {
+      const q = query(collection(db, 'tasks'), where('uid', '==', user.uid));
+      unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          const remoteTasks = snapshot.docs.map((docSnapshot) => ({
+            id: docSnapshot.id,
+            ...docSnapshot.data()
+          }));
+          const localTasks = loadLocalTasks();
+          const remoteIds = new Set(remoteTasks.map((t) => t.id));
+          const filteredLocal = localTasks.filter((t) => !remoteIds.has(t.id));
+          setTasks([...remoteTasks, ...filteredLocal]);
+        },
+        (error) => {
+          console.warn('Firestore tasks snapshot error (using local storage fallback):', error);
+          handleLocalUpdate();
+        }
+      );
+    } catch (err) {
+      console.warn('Firestore tasks query error (using local storage fallback):', err);
+      handleLocalUpdate();
+    }
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('smartstudy_tasks_updated', handleLocalUpdate);
+    };
   }, [user]);
 
   const handleToggleComplete = async (taskId, currentStatus) => {
+    if (taskId.startsWith('local_')) {
+      updateLocalTask(taskId, (t) => ({ ...t, completed: !currentStatus }));
+      return;
+    }
     try {
       await updateDoc(doc(db, 'tasks', taskId), {
         completed: !currentStatus
       });
     } catch (error) {
       console.error('Error updating task:', error);
+      updateLocalTask(taskId, (t) => ({ ...t, completed: !currentStatus }));
     }
   };
 
   const handleDelete = async (taskId) => {
     if (window.confirm('Are you sure you want to delete this task?')) {
+      if (taskId.startsWith('local_')) {
+        deleteLocalTask(taskId);
+        return;
+      }
       try {
         await deleteDoc(doc(db, 'tasks', taskId));
       } catch (error) {
         console.error('Error deleting task:', error);
+        deleteLocalTask(taskId);
       }
     }
   };
@@ -62,6 +125,16 @@ export default function TaskList() {
   };
 
   const handleSaveEdit = async (taskId) => {
+    if (taskId.startsWith('local_')) {
+      updateLocalTask(taskId, (t) => ({
+        ...t,
+        title: editTitle.trim(),
+        difficulty: editDifficulty,
+        dueDate: editDueDate
+      }));
+      setEditingId(null);
+      return;
+    }
     try {
       await updateDoc(doc(db, 'tasks', taskId), {
         title: editTitle.trim(),
@@ -71,6 +144,13 @@ export default function TaskList() {
       setEditingId(null);
     } catch (error) {
       console.error('Error updating task:', error);
+      updateLocalTask(taskId, (t) => ({
+        ...t,
+        title: editTitle.trim(),
+        difficulty: editDifficulty,
+        dueDate: editDueDate
+      }));
+      setEditingId(null);
     }
   };
 

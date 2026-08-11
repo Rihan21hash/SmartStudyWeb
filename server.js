@@ -23,11 +23,17 @@ app.post('/api/chat/stream', async (req, res) => {
   }
 
   // Set headers for Server-Sent Events (SSE)
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
 
   try {
     let apiResponse;
@@ -107,10 +113,12 @@ app.post('/api/chat/stream', async (req, res) => {
             const content = json.choices?.[0]?.delta?.content;
             if (content) {
               res.write(`data: ${JSON.stringify({ token: content })}\n\n`);
+              if (typeof res.flush === 'function') res.flush();
             }
             // Check if finished
             if (json.choices?.[0]?.finish_reason) {
               res.write('data: [DONE]\n\n');
+              if (typeof res.flush === 'function') res.flush();
               res.end();
               return;
             }
@@ -118,10 +126,12 @@ app.post('/api/chat/stream', async (req, res) => {
             // Ollama format: { response: "...", done: boolean }
             if (json.response) {
               res.write(`data: ${JSON.stringify({ token: json.response })}\n\n`);
+              if (typeof res.flush === 'function') res.flush();
             }
             // Check if this is the final chunk
             if (json.done) {
               res.write('data: [DONE]\n\n');
+              if (typeof res.flush === 'function') res.flush();
               res.end();
               return;
             }

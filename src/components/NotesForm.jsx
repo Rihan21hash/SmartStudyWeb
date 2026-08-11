@@ -18,18 +18,31 @@ export default function NotesForm() {
     }
 
     setLoading(true);
+    const noteObj = {
+      uid: user.uid,
+      title: title.trim(),
+      content: content.trim(),
+      createdAt: new Date().toISOString()
+    };
+
     try {
-      await addDoc(collection(db, 'notes'), {
-        uid: user.uid,
-        title: title.trim(),
-        content: content.trim(),
-        createdAt: new Date().toISOString()
-      });
+      await addDoc(collection(db, 'notes'), noteObj);
       setTitle('');
       setContent('');
     } catch (error) {
-      console.error('Error adding note:', error);
-      alert('Failed to save note');
+      console.warn('Firestore write failed, saving locally:', error);
+      try {
+        const localKey = `smartstudy_notes_${user.uid}`;
+        const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
+        const newNote = { id: 'local_' + Date.now(), ...noteObj };
+        localStorage.setItem(localKey, JSON.stringify([newNote, ...existing]));
+        window.dispatchEvent(new Event('smartstudy_notes_updated'));
+        setTitle('');
+        setContent('');
+      } catch (localErr) {
+        console.error('Error saving note locally:', localErr);
+        alert('Failed to save note.');
+      }
     } finally {
       setLoading(false);
     }
